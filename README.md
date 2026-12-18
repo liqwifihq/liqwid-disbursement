@@ -18,6 +18,8 @@ Endpoints:
  - GET /batches/:id -> get batch and its transactions
 - POST /batches/:id/approve -> approve a ready batch
 - POST /batches/:id/disburse -> enqueue an approved batch
+- POST /batches/:id/pause -> pause an approved or processing batch so the payment worker skips remaining payouts
+- POST /batches/:id/resume -> resume a paused batch and re-queue pending payments
  - POST /reconcile/batch -> { batchId }  // reconcile transactions with Korapay
 
 Interactive OpenAPI documentation is available at `/docs`. Click **Authorize** and enter the configured `INTERNAL_API_TOKEN` to call protected endpoints.

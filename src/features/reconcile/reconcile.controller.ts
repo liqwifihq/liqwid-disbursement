@@ -1,12 +1,13 @@
 import { BadRequestException, Body, Controller, Headers, NotFoundException, Post } from '@nestjs/common';
 import { ApiBody, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuditLog } from '../../entities/audit.entity';
-import { Batch, BatchStatus } from '../../entities/batch.entity';
+import { Batch } from '../../entities/batch.entity';
 import { Transaction } from '../../entities/transaction.entity';
 import { AppDataSource } from '../../ormconfig';
 import { requestActor, requireRole } from '../../security/actor';
 import { KorapayService } from '../../services/korapay.service';
 import { parseMinorUnits } from '../../utils/money';
+import { updateBatchStatus } from '../../utils/batch-status';
 import { enqueuePaymentAlert, enqueuePayoutSuccessEmail } from '../../queues/payment-queues';
 
 function providerMatches(transaction: Transaction, data: any) {
@@ -89,12 +90,7 @@ export class ReconcileController {
       results.push({ reference: transaction.reference, status, changed });
     }
 
-    const statuses = results.map((result) => result.status);
-    let batchStatus: BatchStatus = 'processing';
-    if (statuses.length && statuses.every((status) => status === 'succeeded')) batchStatus = 'completed';
-    else if (statuses.length && statuses.every((status) => status === 'simulated')) batchStatus = 'simulated';
-    else if (statuses.length && statuses.every((status) => ['succeeded', 'failed'].includes(status))) batchStatus = 'completed_with_errors';
-    await AppDataSource.getRepository(Batch).update({ id: body.batchId }, { status: batchStatus });
+    await updateBatchStatus(body.batchId);
     await AppDataSource.getRepository(AuditLog).save({
       actor: actor.email,
       action: 'reconcile_batch',

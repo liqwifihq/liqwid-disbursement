@@ -1,12 +1,12 @@
 import { Body, Controller, Headers, Post } from '@nestjs/common';
 import { ApiBody, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuditLog } from '../../entities/audit.entity';
-import { Batch, BatchStatus } from '../../entities/batch.entity';
 import { Transaction } from '../../entities/transaction.entity';
 import { AppDataSource } from '../../ormconfig';
 import { enqueuePayoutSuccessEmail } from '../../queues/payment-queues';
 import { KorapayService } from '../../services/korapay.service';
 import { LoggerService } from '../../services/logger.service';
+import { updateBatchStatus } from '../../utils/batch-status';
 import { parseMinorUnits } from '../../utils/money';
 
 const logger = new LoggerService();
@@ -17,16 +17,6 @@ function sameAmount(left: unknown, right: string) {
   } catch {
     return false;
   }
-}
-
-async function updateBatchStatus(batchId: string) {
-  const transactions = await AppDataSource.getRepository(Transaction).find({ where: { batch: { id: batchId } } });
-  const statuses = transactions.map((item) => item.status);
-  let status: BatchStatus = 'processing';
-  if (statuses.length && statuses.every((item) => item === 'succeeded')) status = 'completed';
-  else if (statuses.length && statuses.every((item) => item === 'simulated')) status = 'simulated';
-  else if (statuses.length && statuses.every((item) => ['succeeded', 'failed'].includes(item))) status = 'completed_with_errors';
-  await AppDataSource.getRepository(Batch).update({ id: batchId }, { status });
 }
 
 @Controller('webhooks')

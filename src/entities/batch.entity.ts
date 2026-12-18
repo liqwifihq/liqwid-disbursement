@@ -9,10 +9,11 @@ import {
 } from 'typeorm';
 import { Transaction } from './transaction.entity';
 
-export type BatchStatus = 'ready' | 'approved' | 'processing' | 'completed' | 'completed_with_errors' | 'simulated';
+export type BatchStatus = 'ready' | 'approved' | 'processing' | 'paused' | 'completed' | 'completed_with_errors' | 'simulated';
+export type PausableBatchStatus = 'approved' | 'processing';
 
 @Entity()
-@Check(`"status" IN ('ready','approved','processing','completed','completed_with_errors','simulated')`)
+@Check(`"status" IN ('ready','approved','processing','paused','completed','completed_with_errors','simulated')`)
 export class Batch {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -28,6 +29,9 @@ export class Batch {
 
   @Column({ default: 'ready' })
   status: BatchStatus;
+
+  @Column({ type: 'varchar', nullable: true })
+  pausedFrom: PausableBatchStatus | null;
 
   @Column({ nullable: true })
   approvedBy: string | null;

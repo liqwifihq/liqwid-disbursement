@@ -3,7 +3,7 @@ import axios from 'axios';
 import { Worker } from 'bullmq';
 import IORedis from 'ioredis';
 import { IsNull } from 'typeorm';
-import { Batch, BatchStatus } from '../entities/batch.entity';
+import { Batch } from '../entities/batch.entity';
 import { Transaction } from '../entities/transaction.entity';
 import { AppDataSource } from '../ormconfig';
 import { KorapayService, bankNarration } from '../services/korapay.service';
@@ -27,6 +27,7 @@ import {
 } from '../queues/payment-queues';
 import { assertPayoutEmailAssets, sendPayoutSuccessEmail } from '../services/payout-email.service';
 import { parseMinorUnits } from '../utils/money';
+import { updateBatchStatus } from '../utils/batch-status';
 
 const connection = new IORedis(process.env.REDIS_URL || 'redis://localhost:6379', {
   maxRetriesPerRequest: null,
@@ -89,21 +90,6 @@ connection.on('error', (error) => {
   void reportWorkerError({ component: 'redis', message: errorMessage(error) });
 });
 
-async function updateBatchStatus(batchId: string) {
-  const transactions = await AppDataSource.getRepository(Transaction).find({
-    where: { batch: { id: batchId } },
-    select: ['status'],
-  });
-  const statuses = transactions.map((transaction) => transaction.status);
-  let status: BatchStatus = 'processing';
-  if (statuses.length && statuses.every((value) => value === 'succeeded')) status = 'completed';
-  if (statuses.length && statuses.every((value) => value === 'simulated')) status = 'simulated';
-  if (statuses.some((value) => value === 'failed') && statuses.every((value) => ['succeeded', 'failed'].includes(value))) {
-    status = 'completed_with_errors';
-  }
-  await AppDataSource.getRepository(Batch).update({ id: batchId }, { status });
-}
-
 function providerMatches(transaction: Transaction, data: any) {
   try {
     return data?.reference === transaction.reference
@@ -141,19 +127,28 @@ async function bootstrap() {
     const { batchId, transactionId } = job.data as { batchId?: string; transactionId?: string };
     if (!batchId || !transactionId) throw new Error('Payment job is missing its database identifiers.');
     const txRepo = AppDataSource.getRepository(Transaction);
-    const transaction = await AppDataSource.transaction(async (manager) => {
+    const claimed = await AppDataSource.transaction(async (manager) => {
+      const batch = await manager.getRepository(Batch).findOne({
+        where: { id: batchId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!batch) return { transaction: null, paused: false };
+      if (batch.status === 'paused') return { transaction: null, paused: true };
+
       const repository = manager.getRepository(Transaction);
       const candidate = await repository.findOne({
         where: { id: transactionId },
         lock: { mode: 'pessimistic_write' },
       });
       if (!candidate || candidate.batchId !== batchId || candidate.status !== 'pending') {
-        return null;
+        return { transaction: null, paused: false };
       }
       candidate.status = 'processing';
       await repository.save(candidate);
-      return candidate;
+      return { transaction: candidate, paused: false };
     });
+    if (claimed.paused) return { ok: false, status: 'paused' };
+    const transaction = claimed.transaction;
     if (!transaction) return { ok: false, status: 'skipped' };
 
     if (!transaction.recipientEmail) {
